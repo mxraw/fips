@@ -114,9 +114,6 @@ pub(crate) fn bind_socket_to_interface(
     let Some(interface) = interface else {
         return Ok(bind_addr);
     };
-    if !bind_addr.ip().is_unspecified() {
-        return Ok(bind_addr);
-    }
     let address = openbsd_interface_addr(interface, bind_addr)?.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
@@ -126,5 +123,8 @@ pub(crate) fn bind_socket_to_interface(
             ),
         )
     })?;
+    if !bind_addr.ip().is_unspecified() {
+        return Ok(bind_addr);
+    }
     Ok(address)
 }
