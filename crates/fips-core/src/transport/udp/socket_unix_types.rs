@@ -14,7 +14,7 @@ const SEND_BATCH_SIZE: usize = 256;
 #[cfg(any(
     target_os = "macos",
     target_os = "ios",
-    all(test, not(any(target_os = "linux", target_os = "android")))
+    all(test, not(any(target_os = "linux", target_os = "android", target_os = "openbsd")))
 ))]
 const SEND_BATCH_SIZE: usize = 64;
 #[cfg(target_os = "linux")]
