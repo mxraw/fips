@@ -110,7 +110,8 @@
             target_os = "linux",
             target_os = "macos",
             target_os = "ios",
-            target_os = "android"
+            target_os = "android",
+            target_os = "openbsd"
         )))]
         pub async fn recv_buf_from(
             &self,
@@ -135,7 +136,8 @@
             target_os = "linux",
             target_os = "macos",
             target_os = "ios",
-            target_os = "android"
+            target_os = "android",
+            target_os = "openbsd"
         )))]
         pub fn try_recv_buf_from(
             &self,
@@ -165,9 +167,10 @@
             target_os = "linux",
             target_os = "macos",
             target_os = "ios",
-            target_os = "android"
+            target_os = "android",
+            target_os = "openbsd"
         ))]
-        #[cfg_attr(all(target_os = "linux", not(test)), allow(dead_code))]
+        #[cfg_attr(all(any(target_os = "linux", target_os = "openbsd"), not(test)), allow(dead_code))]
         pub async fn recv_batch(
             &self,
             bufs: &mut [Vec<u8>],
