@@ -93,7 +93,12 @@ impl UdpRawSocket {
         configure_socket_nonblocking(&sock)?;
 
         apply_darwin_udp_tuning(&sock, "udp-listen");
-        crate::transport::udp::underlay::bind_socket_to_interface(&sock, bind_addr, bind_interface)
+        let bind_addr =
+            crate::transport::udp::underlay::bind_socket_to_interface(
+                &sock,
+                bind_addr,
+                bind_interface,
+            )
             .map_err(|error| {
                 TransportError::StartFailed(format!("bind UDP socket to interface: {error}"))
             })?;
@@ -138,14 +143,20 @@ impl UdpRawSocket {
 
         apply_darwin_udp_tuning(&sock, "udp-adopted");
         let local_addr = socket_local_addr(&sock)?;
-        crate::transport::udp::underlay::bind_socket_to_interface(
-            &sock,
-            local_addr,
-            bind_interface,
-        )
-        .map_err(|error| {
-            TransportError::StartFailed(format!("bind UDP socket to interface: {error}"))
-        })?;
+        let resolved_addr =
+            crate::transport::udp::underlay::bind_socket_to_interface(
+                &sock,
+                local_addr,
+                bind_interface,
+            )
+            .map_err(|error| {
+                TransportError::StartFailed(format!("bind UDP socket to interface: {error}"))
+            })?;
+        if resolved_addr != local_addr && !local_addr.ip().is_unspecified() {
+            return Err(TransportError::StartFailed(format!(
+                "adopted UDP socket bound to {local_addr} cannot be rebound to interface address {resolved_addr}"
+            )));
+        }
 
         configure_socket_buffer_sizes(&sock, recv_buf_size, send_buf_size)?;
 
@@ -271,7 +282,7 @@ impl UdpRawSocket {
     /// so a single sample per batch is sufficient to feed the 1Hz
     /// congestion detector in `sample_transport_congestion()`. Returns
     /// `(0, 0)` on a spurious wakeup with no datagrams ready.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "openbsd"))]
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn recv_batch(
         &self,
@@ -283,7 +294,7 @@ impl UdpRawSocket {
         self.recv_batch_with_scratch(bufs, addrs, gro_segment_sizes, &mut scratch)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "openbsd"))]
     pub(crate) fn recv_batch_with_scratch(
         &self,
         bufs: &mut [Vec<u8>],
@@ -324,7 +335,10 @@ impl UdpRawSocket {
             let msg = unsafe { storage.msgs[i].assume_init_mut() };
             msg.msg_hdr.msg_namelen =
                 std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
-            msg.msg_hdr.msg_controllen = RECV_CMSG_BUF_SIZE as _;
+            #[cfg(target_os = "linux")]
+            {
+                msg.msg_hdr.msg_controllen = RECV_CMSG_BUF_SIZE as _;
+            }
             msg.msg_hdr.msg_flags = 0;
             msg.msg_len = 0;
         }
@@ -373,8 +387,11 @@ impl UdpRawSocket {
                 std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
             msg.msg_hdr.msg_iov = storage.iovs[i].as_mut_ptr();
             msg.msg_hdr.msg_iovlen = 1;
-            msg.msg_hdr.msg_control = storage.cmsg_bufs[i].as_mut_ptr() as *mut libc::c_void;
-            msg.msg_hdr.msg_controllen = RECV_CMSG_BUF_SIZE as _;
+            #[cfg(target_os = "linux")]
+            {
+                msg.msg_hdr.msg_control = storage.cmsg_bufs[i].as_mut_ptr() as *mut libc::c_void;
+                msg.msg_hdr.msg_controllen = RECV_CMSG_BUF_SIZE as _;
+            }
             storage.msgs[i].write(msg);
         }
         scratch.initialized = scratch.initialized.max(n);
@@ -402,7 +419,9 @@ impl UdpRawSocket {
         let mut drops: u32 = 0;
         for i in 0..count {
             let msg = unsafe { storage.msgs[i].assume_init_ref() };
+            #[cfg(target_os = "linux")]
             let cmsgs = unsafe { parse_linux_recv_cmsgs(&msg.msg_hdr) };
+            #[cfg(target_os = "linux")]
             if let Some(sample) = cmsgs.drops {
                 drops = sample;
             }
@@ -412,7 +431,14 @@ impl UdpRawSocket {
                 gro_segment_sizes[i] = 0;
                 continue;
             }
-            gro_segment_sizes[i] = cmsgs.gro_segment_size;
+            #[cfg(target_os = "linux")]
+            {
+                gro_segment_sizes[i] = cmsgs.gro_segment_size;
+            }
+            #[cfg(target_os = "openbsd")]
+            {
+                gro_segment_sizes[i] = 0;
+            }
             // SAFETY: `recvmmsg` wrote `len` initialized bytes into
             // `bufs[i]`'s spare capacity through the iovec above, and
             // `len <= capacity` and `!MSG_TRUNC` were checked above.
@@ -538,7 +564,12 @@ impl UdpRawSocket {
         Ok((count, 0))
     }
 
-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "openbsd"
+    ))]
     fn fill_send_iov_row<B>(
         payloads: &B,
         payload_index: usize,
@@ -574,7 +605,7 @@ impl UdpRawSocket {
 
     /// Send same-destination payloads without first materializing
     /// `(payload, addr)` tuples for every packet.
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "openbsd"))]
     pub fn send_batch_to<B>(
         &self,
         payloads: &B,
