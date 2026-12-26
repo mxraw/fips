@@ -472,7 +472,8 @@ async fn udp_receive_loop(
         target_os = "linux",
         target_os = "macos",
         target_os = "ios",
-        target_os = "android"
+        target_os = "android",
+        target_os = "openbsd"
     )))]
     {
         let recv_batch_size = UDP_RECV_BATCH_SIZE.min(64);
