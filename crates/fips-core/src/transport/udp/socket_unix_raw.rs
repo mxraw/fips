@@ -84,7 +84,8 @@ impl UdpRawSocket {
         let sock = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))
             .map_err(|e| TransportError::StartFailed(format!("socket create failed: {}", e)))?;
 
-        if bind_addr.is_ipv6() {
+        // OpenBSD rejects IPV6_V6ONLY=0; its IPv6 sockets are v6-only.
+        if bind_addr.is_ipv6() && !(cfg!(target_os = "openbsd") && !ipv6_only) {
             sock.set_only_v6(ipv6_only).map_err(|error| {
                 TransportError::StartFailed(format!("set IPV6_V6ONLY failed: {error}"))
             })?;
@@ -416,7 +417,10 @@ impl UdpRawSocket {
         }
         let count = r as usize;
         scratch.dirty = if prev_dirty > n { prev_dirty } else { count };
+        #[cfg(target_os = "linux")]
         let mut drops: u32 = 0;
+        #[cfg(not(target_os = "linux"))]
+        let drops: u32 = 0;
         for i in 0..count {
             let msg = unsafe { storage.msgs[i].assume_init_ref() };
             #[cfg(target_os = "linux")]
